@@ -1,42 +1,89 @@
+import json
 import os
+import signal
+import sys
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+
+from prometheus_client import (
+    CONTENT_TYPE_LATEST,
+    Counter,
+    Histogram,
+    generate_latest,
+)
 
 NOTES = ["alpha", "beta", "gamma", "delta"]
 
-# Settings from Kubernetes ConfigMap and Secret
 GREETING = os.environ.get("GREETING", "")
 API_KEY = os.environ.get("API_KEY", "")
+
+# Counts HTTP requests
+REQUESTS = Counter(
+    "http_requests_total",
+    "Requests served, by method, route and status code.",
+    ["method", "route", "code"],
+)
+
+# Measures request duration
+DURATION = Histogram(
+    "http_request_duration_seconds",
+    "Time to answer a request, in seconds.",
+    ["method", "route"],
+)
+
+# Fixed set of routes to avoid unlimited Prometheus labels
+ROUTES = {"/", "/healthz", "/notes", "/config", "/metrics"}
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        start = time.perf_counter()
+
         if self.path == "/healthz":
-            self._send(200, b"ok")
+            code, body, ctype = 200, b"ok", "text/plain"
 
         elif self.path == "/":
             message = f"{GREETING} - notes service" if GREETING else "notes service"
-            self._send(200, message.encode())
+            code, body, ctype = 200, message.encode(), "text/plain"
 
         elif self.path == "/notes":
-            self._send(200, str(len(NOTES)).encode())
+            code, body, ctype = 200, str(len(NOTES)).encode(), "text/plain"
 
         elif self.path == "/config":
             if API_KEY:
-                self._send(200, b"API key configured")
+                code, body = 200, b"API key configured"
             else:
-                self._send(503, b"API key missing")
+                code, body = 503, b"API key missing"
+            ctype = "text/plain"
+
+        elif self.path == "/metrics":
+            code, body, ctype = 200, generate_latest(), CONTENT_TYPE_LATEST
 
         else:
-            self._send(404, b"not found")
+            code, body, ctype = 404, b"not found", "text/plain"
 
-    def _send(self, code, body):
         self.send_response(code)
-        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *a):
+        seconds = time.perf_counter() - start
+        route = self.path if self.path in ROUTES else "unmatched"
+
+        REQUESTS.labels("GET", route, str(code)).inc()
+        DURATION.labels("GET", route).observe(seconds)
+
+        print(json.dumps({
+            "level": "info",
+            "msg": "request",
+            "method": "GET",
+            "route": route,
+            "status": code,
+            "duration_s": round(seconds, 4),
+        }), flush=True)
+
+    def log_message(self, *args):
         pass
 
 
@@ -45,4 +92,15 @@ def make_server(port):
 
 
 if __name__ == "__main__":
-    make_server(int(os.environ.get("PORT", "8080"))).serve_forever()
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
+
+    port = int(os.environ.get("PORT", "8080"))
+    server = make_server(port)
+
+    host, port = server.server_address[:2]
+    print(json.dumps({
+        "level": "info",
+        "msg": f"notes service listening on {host}:{port}",
+    }), flush=True)
+
+    server.serve_forever()
