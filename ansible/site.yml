@@ -1,0 +1,29 @@
+- name: Configure notes application
+  hosts: app_servers
+  gather_facts: false
+
+  vars:
+    app_dir: "/home/vboxuser/inf345-app"
+    app_port: 8080
+
+  tasks:
+    - name: Create application directory
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Create application environment file
+      ansible.builtin.copy:
+        dest: "{{ app_dir }}/app.env"
+        content: "PORT={{ app_port }}\n"
+        mode: "0644"
+      notify: Restart the app
+
+  handlers:
+    - name: Restart the app
+      ansible.builtin.lineinfile:
+        path: "{{ app_dir }}/restarts.log"
+        line: "Application restarted"
+        create: true
+        mode: "0644"
