@@ -23,7 +23,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: app
-          image: ghcr.io/rntyerbolatov/notes-api:83259b2d8dde11064f9c0fe4100cbcf9d301888c
+          image: ghcr.io/rntyerbolatov/notes-api:b9c5a61640e0ea361912d036d2e38635fdad6d27
           ports:
             - name: http
               containerPort: 8080
